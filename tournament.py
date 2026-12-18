@@ -1,6 +1,12 @@
 """Tournament rules independent of the web interface."""
 from itertools import combinations
 from uuid import uuid4
+import re
+
+def team_sort_key(name):
+    """Natural ordering: Team 2 precedes Team 10."""
+    return tuple((1, int(part)) if part.isascii() and part.isdigit() else (0, part.casefold())
+                 for part in re.split(r"([0-9]+)", str(name)))
 
 def new_state():
     return {"version": 0, "courts": 4, "teams": [], "matches": []}
@@ -42,14 +48,27 @@ def make_match(a, b, stage="Group", label=""):
     return {"id": uuid4().hex[:12], "a": a, "b": b, "stage": stage,
             "label": label, "status": "Pending", "court": None, "winner": None}
 
+def match_label(m):
+    # Legacy stored stages and labels remain readable without a data migration.
+    return "League match" if m["stage"]=="Group" else m["label"]
+
+def missing_league_pairs(state):
+    ids=[t["id"] for t in state["teams"]]
+    existing={frozenset((m["a"],m["b"])) for m in state["matches"] if m["stage"]=="Group"}
+    return [(a,b) for a,b in combinations(ids,2) if frozenset((a,b)) not in existing]
+
 def generate_fixtures(state):
     require(not state["matches"], "Fixtures already exist.")
-    groups = {g: [t["id"] for t in state["teams"] if t["group"] == g] for g in ("A", "B")}
-    require(sum(map(len, groups.values())) >= 2, "Register at least two teams.")
-    require(all(len(ids) != 1 for ids in groups.values()), "Each occupied group needs at least two teams.")
-    for g, ids in groups.items():
-        for a,b in combinations(ids, 2):
-            state["matches"].append(make_match(a,b,label="Group "+g))
+    require(len(state["teams"])>=2, "Register at least two teams.")
+    state["matches"].extend(make_match(a,b,label="League match") for a,b in missing_league_pairs(state))
+
+def add_missing_league_fixtures(state):
+    """Complete an older split schedule without losing assignments or results."""
+    require(not any(m["stage"]!="Group" for m in state["matches"]),
+            "Remove unplayed playoffs before extending the schedule.")
+    pairs=missing_league_pairs(state)
+    require(bool(pairs), "No missing league fixtures.")
+    state["matches"].extend(make_match(a,b,label="League match") for a,b in pairs)
 
 def set_courts(state, count):
     require(1 <= count <= 4, "Choose between one and four courts.")
@@ -84,7 +103,7 @@ def correct(state, mid, winner):
     if m["winner"] == winner:
         return
     if m["stage"] == "Group":
-        require(not any(x["stage"] != "Group" for x in state["matches"]), "Remove unplayed playoffs first; group results are locked once playoffs start.")
+        require(not any(x["stage"] != "Group" for x in state["matches"]), "Remove unplayed playoffs first; league results are locked once playoffs start.")
     if m["stage"] == "Semi-final":
         later = [x for x in state["matches"] if x["stage"] in ("Final","Third place")]
         require(all(x["status"] == "Pending" for x in later), "Cannot change a semi-final once a placement match has started.")
@@ -92,14 +111,14 @@ def correct(state, mid, winner):
     m["winner"] = winner
     advance_playoffs(state)
 
-def standings(state, group):
+def standings(state, group=None):
     rows = []
     for t in state["teams"]:
-        if t["group"] != group: continue
+        if group is not None and t.get("group","A") != group: continue
         games = [m for m in state["matches"] if m["stage"] == "Group" and m["status"] == "Completed" and t["id"] in (m["a"],m["b"])]
         wins = sum(m["winner"] == t["id"] for m in games)
-        rows.append({"id":t["id"],"name":t["name"],"played":len(games),"won":wins,"lost":len(games)-wins})
-    rows.sort(key=lambda r: (-r["won"],r["name"].casefold()))
+        rows.append({"id":t["id"],"name":t["name"],"played":len(games),"won":wins,"points":wins,"lost":len(games)-wins})
+    rows.sort(key=lambda r: (-r["won"],team_sort_key(r["name"])))
     # Only a direct completed head-to-head can resolve a two-team tie.
     resolved = []
     for w in sorted({r["won"] for r in rows},reverse=True):
@@ -119,24 +138,64 @@ def standings(state, group):
         resolved.extend(block)
     return resolved
 
-def groups_complete(state):
+def overall_standings(state):
+    """All-stage match statistics and confirmed placements derived from playoff results.
+
+    League standings remain separate. Unresolved placements and non-qualifiers have
+    no confirmed knockout placement.
+    """
+    playoffs=[m for m in state["matches"] if m["stage"]!="Group"]
+    status={}
+    positions={}
+    stages={"Semi-final":"Semi-finalist","Final":"Finalist","Third place":"Third-place playoff"}
+    for stage in ("Semi-final","Final","Third place"):
+        for m in playoffs:
+            if m["stage"]!=stage:
+                continue
+            for tid in (m["a"],m["b"]):
+                status[tid]=stages[stage]
+            if m["status"]!="Completed" or m["winner"] not in (m["a"],m["b"]):
+                continue
+            winner=m["winner"]
+            loser=m["b"] if winner==m["a"] else m["a"]
+            if stage=="Semi-final":
+                status[winner]="Finalist"
+                status[loser]="Third-place playoff"
+            elif stage=="Final":
+                positions.update({winner:1,loser:2})
+                status.update({winner:"Champion",loser:"Runner-up"})
+            else:
+                positions.update({winner:3,loser:4})
+                status.update({winner:"Third place",loser:"Fourth place"})
+    rows=[]
+    for t in state["teams"]:
+        tid=t["id"]
+        games=[m for m in state["matches"] if m["status"]=="Completed" and tid in (m["a"],m["b"])]
+        won=sum(m["winner"]==tid for m in games)
+        rows.append({"id":tid,"name":t["name"],"played":len(games),
+                     "won":won,"points":won,"lost":len(games)-won,"rank":positions.get(tid),
+                     "status":status.get(tid,"Did not qualify" if playoffs else "League stage")})
+    order={"Finalist":0,"Third-place playoff":1,"Semi-finalist":2,"Did not qualify":3,"League stage":4}
+    return sorted(rows,key=lambda r:(r["rank"] is None,r["rank"] or 0,
+                                     -r["points"],order.get(r["status"],0),team_sort_key(r["name"])))
+
+def league_complete(state):
     games=[m for m in state["matches"] if m["stage"]=="Group"]
-    return bool(games) and all(m["status"]=="Completed" for m in games)
+    return bool(games) and not missing_league_pairs(state) and all(m["status"]=="Completed" for m in games)
+
+def groups_complete(state):
+    """Legacy API name retained for compatibility."""
+    return league_complete(state)
 
 def recommended_seeds(state):
-    groups=[standings(state,g) for g in ("A","B")]
-    groups=[g for g in groups if g]
-    n=4 if len(groups)==1 else 2
-    require(all(len(g)>=n for g in groups), "At least four teams in one group or two per group are needed for playoffs.")
-    for g in groups:
-        require(all(sum(r["rank"]==s["rank"] for r in g)==1 for s in g[:n]), "Ranking tie needs an administrator-approved tie-break.")
-    if len(groups)==1:
-        return [r["id"] for r in groups[0][:4]]
-    a,b=groups
-    return [a[0]["id"],b[0]["id"],a[1]["id"],b[1]["id"]]
+    rows=standings(state)
+    require(len(rows)>=4, "At least four teams are needed for playoffs.")
+    require(all(sum(r["rank"]==seed["rank"] for r in rows)==1 for seed in rows[:4]),
+            "Ranking tie needs an administrator-approved tie-break.")
+    return [r["id"] for r in rows[:4]]
 
 def create_playoffs(state, seeds):
-    require(groups_complete(state), "Complete all group matches first.")
+    require(league_complete(state), "Complete all league matches first.")
     require(not any(m["stage"]!="Group" for m in state["matches"]), "Playoffs already exist.")
     require(len(seeds)==4 and len(set(seeds))==4 and all(team(state,x) for x in seeds), "Select four distinct teams.")
     state["matches"].extend([make_match(seeds[0],seeds[3],"Semi-final","Semi-final 1"),make_match(seeds[1],seeds[2],"Semi-final","Semi-final 2")])

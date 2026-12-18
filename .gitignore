@@ -4,3 +4,10 @@ __pycache__/
 .streamlit/secrets.toml
 data/
 .env
+
+# Private personnel roster and credentials: never commit these
+private-data/
+*.xlsx
+*.xls
+*.csv
+service-account*.json
