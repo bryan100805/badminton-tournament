@@ -1,4 +1,5 @@
 """Escaped, responsive presentation helpers. No storage or tournament mutations."""
+
 from html import escape
 from tournament import team_sort_key, team, match_label
 
@@ -217,24 +218,31 @@ CSS = """<style>
 .bt-cutoff-label {display:block;font-size:.68rem;color:#F1E0AD;font-weight:600;margin-top:3px;}
 </style>"""
 
+
 def esc(value):
     return escape(str(value), quote=True)
+
 
 def hero(title, subtitle):
     return f'<div class="bt-hero"><div class="bt-hero-icon" aria-hidden="true">🏸</div><div><div class="bt-hero-title">{esc(title)}</div><div class="bt-hero-sub">{esc(subtitle)}</div></div></div>'
 
+
 def grid(cards, extra=""):
-    return '<div class="bt-grid '+extra+'">' + "".join(cards) + '</div>'
+    return '<div class="bt-grid ' + extra + '">' + "".join(cards) + "</div>"
+
 
 def team_name(s, tid):
-    t=team(s,tid)
+    t = team(s, tid)
     return esc(t["name"] if t else "TBD")
 
-def versus(s,m):
+
+def versus(s, m):
     return f'<div class="bt-versus">{team_name(s,m["a"])}<span class="bt-vs">VS</span>{team_name(s,m["b"])}</div>'
+
 
 def card(title, status, style, content=""):
     return f'<div class="bt-card {style}"><div class="bt-card-head"><span class="bt-title">{esc(title)}</span><span class="bt-pill">{esc(status)}</span></div>{content}</div>'
+
 
 def court_diagram(s, m=None, closed=False):
     """A schematic doubles court, with live team names on opposite halves."""
@@ -251,195 +259,369 @@ def court_diagram(s, m=None, closed=False):
         '<span class="bt-court-net"></span></div>'
     )
     if m is not None and not closed:
-        left, right = team_name(s,m["a"]), team_name(s,m["b"])
-        content = (f'<div class="bt-court-sides">'
-                   f'<div class="bt-court-team">{left}</div>'
-                   f'<div class="bt-court-team">{right}</div></div>')
+        left, right = team_name(s, m["a"]), team_name(s, m["b"])
+        content = (
+            f'<div class="bt-court-sides">'
+            f'<div class="bt-court-team">{left}</div>'
+            f'<div class="bt-court-team">{right}</div></div>'
+        )
         label = f"{left} versus {right}"
         style = ""
     else:
         label = "Court closed" if closed else "Available"
         style = "bt-court-off" if closed else "bt-court-idle"
         content = f'<div class="bt-court-message">{label}</div>'
-    return (f'<div class="bt-court-floor {style}" role="img" aria-label="{label}">'
-            f'{markings}{content}</div>')
+    return (
+        f'<div class="bt-court-floor {style}" role="img" aria-label="{label}">'
+        f"{markings}{content}</div>"
+    )
+
 
 def courts(s):
-    running={m["court"]:m for m in s["matches"] if m["status"]=="In play"}
-    cards=[]
-    for i in range(1,5):
-        if i>s["courts"]:
-            cards.append(card(f"Court {i}","Closed","bt-closed",court_diagram(s,closed=True)+'<div class="bt-meta">Not in use</div>'))
+    running = {m["court"]: m for m in s["matches"] if m["status"] == "In play"}
+    cards = []
+    for i in range(1, 5):
+        if i > s["courts"]:
+            cards.append(
+                card(
+                    f"Court {i}",
+                    "Closed",
+                    "bt-closed",
+                    court_diagram(s, closed=True)
+                    + '<div class="bt-meta">Not in use</div>',
+                )
+            )
         elif i in running:
-            m=running[i]
-            cards.append(card(f"Court {i}","In play","bt-live",court_diagram(s,m)+f'<div class="bt-meta">{esc(match_label(m))}</div>'))
+            m = running[i]
+            cards.append(
+                card(
+                    f"Court {i}",
+                    "In play",
+                    "bt-live",
+                    court_diagram(s, m)
+                    + f'<div class="bt-meta">{esc(match_label(m))}</div>',
+                )
+            )
         else:
-            cards.append(card(f"Court {i}","Available","bt-ready",court_diagram(s)+'<div class="bt-meta">Awaiting next matchup</div>'))
-    stats=f'<div class="bt-count"><span><strong>{s["courts"]}</strong> Active courts</span><span><strong>{len(running)}</strong> In play</span><span><strong>{s["courts"]-len(running)}</strong> Available</span></div>'
-    return stats+grid(cards,"bt-court-grid")
+            cards.append(
+                card(
+                    f"Court {i}",
+                    "Available",
+                    "bt-ready",
+                    court_diagram(s)
+                    + '<div class="bt-meta">Awaiting next matchup</div>',
+                )
+            )
+    stats = f'<div class="bt-count"><span><strong>{s["courts"]}</strong> Active courts</span><span><strong>{len(running)}</strong> In play</span><span><strong>{s["courts"]-len(running)}</strong> Available</span></div>'
+    return stats + grid(cards, "bt-court-grid")
+
 
 def waiting_rally(title, message):
     """A decorative, accessible animation for the unavailable-match state."""
+
     def player(side):
-        return (f'<div class="bt-rally-player {side}">'
-                '<span class="bt-rally-shadow"></span><span class="bt-rally-leg back"><span class="bt-rally-shoe"></span></span>'
-                '<span class="bt-rally-leg front"><span class="bt-rally-shoe"></span></span>'
-                '<span class="bt-rally-neck"></span><span class="bt-rally-head"></span><span class="bt-rally-arm-back"></span>'
-                '<span class="bt-rally-body"></span><span class="bt-rally-arm"><span class="bt-rally-racket"></span></span></div>')
-    return (f'<div class="bt-wait"><div class="bt-wait-copy"><div class="bt-title">{esc(title)}</div>'
-            f'<div class="bt-wait-detail">{esc(message)}</div></div>'
-            '<div class="bt-rally" aria-hidden="true"><div class="bt-rally-light"></div><div class="bt-rally-floor"></div>'
-            '<div class="bt-rally-net"></div>'+player("")+player("bt-rally-right")+
-            '<span class="bt-rally-shuttle"></span></div></div>')
+        return (
+            f'<div class="bt-rally-player {side}">'
+            '<span class="bt-rally-shadow"></span><span class="bt-rally-leg back"><span class="bt-rally-shoe"></span></span>'
+            '<span class="bt-rally-leg front"><span class="bt-rally-shoe"></span></span>'
+            '<span class="bt-rally-neck"></span><span class="bt-rally-head"></span><span class="bt-rally-arm-back"></span>'
+            '<span class="bt-rally-body"></span><span class="bt-rally-arm"><span class="bt-rally-racket"></span></span></div>'
+        )
+
+    return (
+        f'<div class="bt-wait"><div class="bt-wait-copy"><div class="bt-title">{esc(title)}</div>'
+        f'<div class="bt-wait-detail">{esc(message)}</div></div>'
+        '<div class="bt-rally" aria-hidden="true"><div class="bt-rally-light"></div><div class="bt-rally-floor"></div>'
+        '<div class="bt-rally-net"></div>'
+        + player("")
+        + player("bt-rally-right")
+        + '<span class="bt-rally-shuttle"></span></div></div>'
+    )
+
 
 def teams(s):
-    cards=[]
-    for t in sorted(s["teams"],key=lambda t:team_sort_key(t["name"])):
-        members="".join(f'<div class="bt-member"><span class="bt-member-num">{i}</span><span>{esc(p)}</span></div>' for i,p in enumerate(t["members"],1))
-        cards.append(f'<div class="bt-card bt-team bt-a"><div class="bt-card-head"><span class="bt-title">{esc(t["name"])}</span></div>{members}</div>')
+    cards = []
+    for t in sorted(s["teams"], key=lambda t: team_sort_key(t["name"])):
+        members = "".join(
+            f'<div class="bt-member"><span class="bt-member-num">{i}</span><span>{esc(p)}</span></div>'
+            for i, p in enumerate(t["members"], 1)
+        )
+        cards.append(
+            f'<div class="bt-card bt-team bt-a"><div class="bt-card-head"><span class="bt-title">{esc(t["name"])}</span></div>{members}</div>'
+        )
     return grid(cards)
+
 
 def place_style(rank, highlight=True):
     """A row treatment keyed to rank, never to a team's identity."""
-    tiers={1:"gold",2:"silver",3:"bronze",4:"fourth"}
+    tiers = {1: "gold", 2: "silver", 3: "bronze", 4: "fourth"}
     if highlight and rank in tiers:
         return f' class="bt-place-highlight bt-place-{tiers[rank]}"'
     return ""
 
+
 def place_badge(rank, highlight=True, confirmed=False):
     """Use medals only for confirmed podium places; league ranks are provisional."""
-    ordinals={1:"1st",2:"2nd",3:"3rd",4:"4th"}
+    ordinals = {1: "1st", 2: "2nd", 3: "3rd", 4: "4th"}
     if highlight and rank in ordinals:
-        medals={1:"🥇",2:"🥈",3:"🥉"}
-        medal=medals.get(rank,"") if confirmed else ""
-        icon=f'<span class="bt-rank-symbol" aria-hidden="true">{medal}</span>' if medal else ""
+        medals = {1: "🥇", 2: "🥈", 3: "🥉"}
+        medal = medals.get(rank, "") if confirmed else ""
+        icon = (
+            f'<span class="bt-rank-symbol" aria-hidden="true">{medal}</span>'
+            if medal
+            else ""
+        )
         return f'<span class="bt-rank bt-rank-special">{icon}{ordinals[rank]}</span>'
     return f'<span class="bt-rank">{esc(rank) if rank is not None else "—"}</span>'
 
+
 def ordinal(rank):
-    if 11 <= rank % 100 <= 13: return f"{rank}th"
+    if 11 <= rank % 100 <= 13:
+        return f"{rank}th"
     return f"{rank}{ {1:'st',2:'nd',3:'rd'}.get(rank % 10,'th')}"
+
 
 def ranking_table(rows, complete=False):
     """League ranks and tentative qualification zone, without podium colours."""
-    body=[]
-    has_results=any(r["played"]>0 for r in rows)
-    show_diff=any(r.get("score_diff") is not None for r in rows)
-    diff_header='<th scope="col">Diff</th>' if show_diff else ""
-    counts={}
+    body = []
+    has_results = any(r["played"] > 0 for r in rows)
+    show_diff = any(r.get("score_diff") is not None for r in rows)
+    diff_header = '<th scope="col">Diff</th>' if show_diff else ""
+    counts = {}
     for r in rows:
-        counts[r["rank"]]=counts.get(r["rank"],0)+1
-    cutoff_exists=False
+        counts[r["rank"]] = counts.get(r["rank"], 0) + 1
+    cutoff_exists = False
     for r in rows:
-        rank=r["rank"]
-        tied=counts[rank]>1
-        label=("T-" if tied else "")+ordinal(rank)
+        rank = r["rank"]
+        tied = counts[rank] > 1
+        label = ("T-" if tied else "") + ordinal(rank)
         # A tie spanning place 4 is not a confirmed qualification.
-        cutoff=has_results and rank<=4<rank+counts[rank]-1
-        zone=has_results and rank+counts[rank]-1<=4
-        cutoff_exists=cutoff_exists or cutoff
-        cls=' class="bt-league-cutoff"' if cutoff else ' class="bt-league-zone"' if zone else ''
-        boundary='<span class="bt-cutoff-label">Cutoff tie</span>' if cutoff else ''
-        diff=r.get("score_diff")
-        diff_label="—" if diff is None else f"{diff:+d}"
-        diff_cell=f"<td>{diff_label}</td>" if show_diff else ""
-        percent=r.get("win_rate",r["won"]/r["played"]*100 if r["played"] else None)
-        win_label="—" if percent is None else f"{percent:.1f}".rstrip("0").rstrip(".")+"%"
-        body.append(f'<tr{cls}><td><span class="bt-rank bt-league-rank">{esc(label)}</span></td><td>{esc(r["name"])}{boundary}</td><td>{r["played"]}</td><td class="bt-win">{r["won"]}</td><td class="bt-loss">{r["lost"]}</td><td class="bt-win">{r.get("points",r["won"])}</td><td>{esc(win_label)}</td>{diff_cell}</tr>')
-    status="League complete" if complete else "Provisional"
-    legend='<div class="bt-league-legend"><span>T = tied position</span>'
+        cutoff = has_results and rank <= 4 < rank + counts[rank] - 1
+        zone = has_results and rank + counts[rank] - 1 <= 4
+        cutoff_exists = cutoff_exists or cutoff
+        cls = (
+            ' class="bt-league-cutoff"'
+            if cutoff
+            else ' class="bt-league-zone"' if zone else ""
+        )
+        boundary = '<span class="bt-cutoff-label">Cutoff tie</span>' if cutoff else ""
+        diff = r.get("score_diff")
+        diff_label = "—" if diff is None else f"{diff:+d}"
+        diff_cell = f"<td>{diff_label}</td>" if show_diff else ""
+        percent = r.get(
+            "win_rate", r["won"] / r["played"] * 100 if r["played"] else None
+        )
+        win_label = (
+            "—" if percent is None else f"{percent:.1f}".rstrip("0").rstrip(".") + "%"
+        )
+        body.append(
+            f'<tr{cls}><td><span class="bt-rank bt-league-rank">{esc(label)}</span></td><td>{esc(r["name"])}{boundary}</td><td>{r["played"]}</td><td class="bt-win">{r["won"]}</td><td class="bt-loss">{r["lost"]}</td><td class="bt-win">{r.get("points",r["won"])}</td><td>{esc(win_label)}</td>{diff_cell}</tr>'
+        )
+    status = "League complete" if complete else "Provisional"
+    legend = '<div class="bt-league-legend"><span>T = tied position</span>'
     if has_results:
-        legend+='<span><i class="bt-legend-key bt-legend-zone"></i>Current top-four zone</span>'
-        if cutoff_exists: legend+='<span><i class="bt-legend-key bt-legend-cutoff"></i>Cutoff tie — qualification unresolved</span>'
-    legend+='</div>'
+        legend += '<span><i class="bt-legend-key bt-legend-zone"></i>Current top-four zone</span>'
+        if cutoff_exists:
+            legend += '<span><i class="bt-legend-key bt-legend-cutoff"></i>Cutoff tie — qualification unresolved</span>'
+    legend += "</div>"
     return f'<div class="bt-card bt-standing bt-a"><div class="bt-table-head">League standings <span class="bt-league-status">{status}</span></div><div class="bt-table-wrap"><table class="bt-table" aria-label="League standings rankings"><thead><tr><th scope="col">Rank</th><th scope="col">Team</th><th scope="col">P</th><th scope="col">W</th><th scope="col">L</th><th scope="col">Pts</th><th scope="col">Win %</th>{diff_header}</tr></thead><tbody>{"".join(body)}</tbody></table></div>{legend}</div>'
+
 
 def overall_table(rows):
     """Show positions only when confirmed; include completed games in all stages."""
-    body=[]
+    body = []
     for r in rows:
-        rank=r["rank"]
-        status_class="bt-placement-special" if rank in (1,2,3,4) else "bt-placement-neutral"
-        body.append(f'<tr{place_style(rank)}><td>{place_badge(rank,confirmed=True)}</td>'
-                    f'<td>{esc(r["name"])}</td><td>{r["played"]}</td>'
-                    f'<td class="bt-win">{r["won"]}</td><td class="bt-loss">{r["lost"]}</td>'
-                    f'<td class="bt-win">{r.get("points",r["won"])}</td><td class="bt-placement {status_class}">{esc(r["status"])}</td></tr>')
-    return ('<div class="bt-card bt-standing bt-a"><div class="bt-table-head">Overall tournament standings</div>'
-            '<div class="bt-table-wrap"><table class="bt-table" aria-label="Overall tournament standings">'
-            '<thead><tr><th scope="col">Place</th><th scope="col">Team</th><th scope="col">P</th>'
-            '<th scope="col">W</th><th scope="col">L</th><th scope="col">Pts</th><th scope="col">Status</th></tr></thead>'
-            f'<tbody>{"".join(body)}</tbody></table></div></div>')
+        rank = r["rank"]
+        status_class = (
+            "bt-placement-special" if rank in (1, 2, 3, 4) else "bt-placement-neutral"
+        )
+        body.append(
+            f"<tr{place_style(rank)}><td>{place_badge(rank,confirmed=True)}</td>"
+            f'<td>{esc(r["name"])}</td><td>{r["played"]}</td>'
+            f'<td class="bt-win">{r["won"]}</td><td class="bt-loss">{r["lost"]}</td>'
+            f'<td class="bt-win">{r.get("points",r["won"])}</td><td class="bt-placement {status_class}">{esc(r["status"])}</td></tr>'
+        )
+    return (
+        '<div class="bt-card bt-standing bt-a"><div class="bt-table-head">Overall tournament standings</div>'
+        '<div class="bt-table-wrap"><table class="bt-table" aria-label="Overall tournament standings">'
+        '<thead><tr><th scope="col">Place</th><th scope="col">Team</th><th scope="col">P</th>'
+        '<th scope="col">W</th><th scope="col">L</th><th scope="col">Pts</th><th scope="col">Status</th></tr></thead>'
+        f'<tbody>{"".join(body)}</tbody></table></div></div>'
+    )
 
 
-def match_cards(s,matches):
-    cards=[]
-    styles={"In play":"bt-live","Pending":"bt-pending","Completed":"bt-done"}
+def match_cards(s, matches):
+    cards = []
+    styles = {"In play": "bt-live", "Pending": "bt-pending", "Completed": "bt-done"}
     for m in matches:
-        extra=versus(s,m)
+        extra = versus(s, m)
         if m["court"]:
-            extra+=f'<div class="bt-meta">Court {esc(m["court"])}</div>'
+            extra += f'<div class="bt-meta">Court {esc(m["court"])}</div>'
         if m.get("score_a") is not None and m.get("score_b") is not None:
-            extra+=f'<div class="bt-meta">Score: {esc(m["score_a"])} – {esc(m["score_b"])}</div>'
+            extra += f'<div class="bt-meta">Score: {esc(m["score_a"])} – {esc(m["score_b"])}</div>'
         if m["winner"]:
-            extra+=f'<div class="bt-result">Winner: {team_name(s,m["winner"])}</div>'
-        cards.append(card(match_label(m),m["status"],styles.get(m["status"],"bt-closed"),extra))
+            extra += f'<div class="bt-result">Winner: {team_name(s,m["winner"])}</div>'
+        cards.append(
+            card(
+                match_label(m), m["status"], styles.get(m["status"], "bt-closed"), extra
+            )
+        )
     return grid(cards)
+
 
 def knockout_bracket(s):
     """Read-only visual bracket based on saved qualifiers and actual match winners."""
-    playoffs=[m for m in s["matches"] if m["stage"]!="Group"]
-    semis=sorted((m for m in playoffs if m["stage"]=="Semi-final"),
-                 key=lambda m:team_sort_key(m["label"]))
-    semi1=semis[0] if len(semis)>0 else None
-    semi2=semis[1] if len(semis)>1 else None
-    final=next((m for m in playoffs if m["stage"]=="Final"),None)
-    third=next((m for m in playoffs if m["stage"]=="Third place"),None)
+    playoffs = [m for m in s["matches"] if m["stage"] != "Group"]
+    semis = sorted(
+        (m for m in playoffs if m["stage"] == "Semi-final"),
+        key=lambda m: team_sort_key(m["label"]),
+    )
+    semi1 = semis[0] if len(semis) > 0 else None
+    semi2 = semis[1] if len(semis) > 1 else None
+    final = next((m for m in playoffs if m["stage"] == "Final"), None)
+    third = next((m for m in playoffs if m["stage"] == "Third place"), None)
+
     def semifinal_outcome(m, winner):
-        if m is None or m["status"]!="Completed" or m["winner"] not in (m["a"],m["b"]):
+        if (
+            m is None
+            or m["status"] != "Completed"
+            or m["winner"] not in (m["a"], m["b"])
+        ):
             return None
         if winner:
             return m["winner"]
-        return m["b"] if m["winner"]==m["a"] else m["a"]
-    def match_box(title,route,style,m,slots,placeholder):
-        ids=(m["a"],m["b"]) if m else slots
-        rows=[]
-        for tid,fallback in zip(ids,placeholder):
-            won=bool(m and m["status"]=="Completed" and tid is not None and tid==m["winner"])
-            row_class=" bt-bracket-winner" if won else " bt-bracket-tbd" if tid is None else ""
-            label=team_name(s,tid) if tid is not None else esc(fallback)
-            rows.append(f'<div class="bt-bracket-team{row_class}"><span class="bt-bracket-team-name">{label}</span>'
-                        +('<span class="bt-bracket-win-label">✓ Won</span>' if won else '')+'</div>')
-        status=m["status"] if m else "Awaiting qualification" if style=="bt-bracket-semi" else "Awaiting results"
-        chip_style={"In play":"bt-bracket-live","Completed":"bt-bracket-done","Pending":"bt-bracket-pending"}.get(status,"")
-        court=(f'<span class="bt-bracket-court">Court {esc(m["court"])}</span>'
-               if m and m["status"]=="In play" and m["court"] else "")
-        return (f'<div class="bt-bracket-match {style}"><div class="bt-bracket-title">{esc(title)}</div>'
-                f'<div class="bt-bracket-route">{esc(route)}</div><div class="bt-bracket-matchup">'
-                +rows[0]+'<div class="bt-bracket-vs">VS</div>'+rows[1]+'</div>'
-                f'<div class="bt-bracket-status"><span class="bt-bracket-chip {chip_style}">{esc(status)}</span>{court}</div></div>')
-    a=match_box("Semi-final 1","1st vs 4th","bt-bracket-semi",semi1,(None,None),("1st place","4th place"))
-    b=match_box("Semi-final 2","2nd vs 3rd","bt-bracket-semi",semi2,(None,None),("2nd place","3rd place"))
-    f=match_box("Final","Semi-final winners · 1st & 2nd","bt-bracket-final",final,
-                (semifinal_outcome(semi1,True),semifinal_outcome(semi2,True)),("Winner of SF1","Winner of SF2"))
-    p=match_box("Third-place playoff","Semi-final losers · 3rd & 4th","bt-bracket-third",third,
-                (semifinal_outcome(semi1,False),semifinal_outcome(semi2,False)),("Loser of SF1","Loser of SF2"))
-    target=s.get("league_matches_per_team")
-    count_label=f" · {target} each" if target is not None else ""
-    root=(f'<div class="bt-bracket-root"><div class="bt-bracket-root-title">Single league</div>'
-          f'<div class="bt-bracket-root-info">{len(s["teams"])} teams{count_label} · Top 4 qualify</div></div>')
-    split='<div class="bt-bracket-split" aria-hidden="true"></div>'
-    join='<div class="bt-bracket-join" aria-hidden="true"></div>'
-    return ('<div class="bt-bracket" aria-label="Knockout bracket">'+root+split
-            +'<div class="bt-bracket-pair">'+a+b+'</div>'+join+split
-            +'<div class="bt-bracket-pair">'+f+p+'</div></div>')
+        return m["b"] if m["winner"] == m["a"] else m["a"]
+
+    def match_box(title, route, style, m, slots, placeholder):
+        ids = (m["a"], m["b"]) if m else slots
+        rows = []
+        for tid, fallback in zip(ids, placeholder):
+            won = bool(
+                m
+                and m["status"] == "Completed"
+                and tid is not None
+                and tid == m["winner"]
+            )
+            row_class = (
+                " bt-bracket-winner"
+                if won
+                else " bt-bracket-tbd" if tid is None else ""
+            )
+            label = team_name(s, tid) if tid is not None else esc(fallback)
+            rows.append(
+                f'<div class="bt-bracket-team{row_class}"><span class="bt-bracket-team-name">{label}</span>'
+                + ('<span class="bt-bracket-win-label">✓ Won</span>' if won else "")
+                + "</div>"
+            )
+        status = (
+            m["status"]
+            if m
+            else (
+                "Awaiting qualification"
+                if style == "bt-bracket-semi"
+                else "Awaiting results"
+            )
+        )
+        chip_style = {
+            "In play": "bt-bracket-live",
+            "Completed": "bt-bracket-done",
+            "Pending": "bt-bracket-pending",
+        }.get(status, "")
+        court = (
+            f'<span class="bt-bracket-court">Court {esc(m["court"])}</span>'
+            if m and m["status"] == "In play" and m["court"]
+            else ""
+        )
+        return (
+            f'<div class="bt-bracket-match {style}"><div class="bt-bracket-title">{esc(title)}</div>'
+            f'<div class="bt-bracket-route">{esc(route)}</div><div class="bt-bracket-matchup">'
+            + rows[0]
+            + '<div class="bt-bracket-vs">VS</div>'
+            + rows[1]
+            + "</div>"
+            f'<div class="bt-bracket-status"><span class="bt-bracket-chip {chip_style}">{esc(status)}</span>{court}</div></div>'
+        )
+
+    a = match_box(
+        "Semi-final 1",
+        "1st vs 4th",
+        "bt-bracket-semi",
+        semi1,
+        (None, None),
+        ("1st place", "4th place"),
+    )
+    b = match_box(
+        "Semi-final 2",
+        "2nd vs 3rd",
+        "bt-bracket-semi",
+        semi2,
+        (None, None),
+        ("2nd place", "3rd place"),
+    )
+    f = match_box(
+        "Final",
+        "Semi-final winners · 1st & 2nd",
+        "bt-bracket-final",
+        final,
+        (semifinal_outcome(semi1, True), semifinal_outcome(semi2, True)),
+        ("Winner of SF1", "Winner of SF2"),
+    )
+    p = match_box(
+        "Third-place playoff",
+        "Semi-final losers · 3rd & 4th",
+        "bt-bracket-third",
+        third,
+        (semifinal_outcome(semi1, False), semifinal_outcome(semi2, False)),
+        ("Loser of SF1", "Loser of SF2"),
+    )
+    target = s.get("league_matches_per_team")
+    count_label = f" · {target} each" if target is not None else ""
+    root = (
+        f'<div class="bt-bracket-root"><div class="bt-bracket-root-title">Single league</div>'
+        f'<div class="bt-bracket-root-info">{len(s["teams"])} teams{count_label} · Top 4 qualify</div></div>'
+    )
+    split = '<div class="bt-bracket-split" aria-hidden="true"></div>'
+    join = '<div class="bt-bracket-join" aria-hidden="true"></div>'
+    return (
+        '<div class="bt-bracket" aria-label="Knockout bracket">'
+        + root
+        + split
+        + '<div class="bt-bracket-pair">'
+        + a
+        + b
+        + "</div>"
+        + join
+        + split
+        + '<div class="bt-bracket-pair">'
+        + f
+        + p
+        + "</div></div>"
+    )
+
 
 def podium(prizes):
-    medals={1:"🥇",2:"🥈",3:"🥉"}
-    names={1:"Champion",2:"Runner-up",3:"Third place"}
-    return grid([f'<div class="bt-card bt-prize bt-prize-{place}"><span class="bt-medal">{medals[place]}</span><div class="bt-meta">{names[place]}</div><div class="bt-title">{esc(name)}</div></div>' for place,name in prizes],"bt-podium")
+    medals = {1: "🥇", 2: "🥈", 3: "🥉"}
+    names = {1: "Champion", 2: "Runner-up", 3: "Third place"}
+    return grid(
+        [
+            f'<div class="bt-card bt-prize bt-prize-{place}"><span class="bt-medal">{medals[place]}</span><div class="bt-meta">{names[place]}</div><div class="bt-title">{esc(name)}</div></div>'
+            for place, name in prizes
+        ],
+        "bt-podium",
+    )
+
 
 def upcoming_cards(s, matches):
     """Suggested matches, without reserving courts or displaying a time."""
-    return grid([card(f"Next {i}", "Get ready", "bt-ready",
-                      versus(s,m)+f'<div class="bt-meta">{esc(match_label(m))} · Awaiting court</div>')
-                 for i,m in enumerate(matches,1)])
+    return grid(
+        [
+            card(
+                f"Next {i}",
+                "Get ready",
+                "bt-ready",
+                versus(s, m)
+                + f'<div class="bt-meta">{esc(match_label(m))} · Awaiting court</div>',
+            )
+            for i, m in enumerate(matches, 1)
+        ]
+    )
