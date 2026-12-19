@@ -201,6 +201,20 @@ CSS = """<style>
 .bt-rank-symbol {font-size:1rem; line-height:1;}
 .bt-table .bt-placement-special {color:var(--place-fg);font-weight:800;}
 @media(max-width:480px){.bt-table .bt-rank-special{min-width:36px;padding:4px 5px;gap:3px;font-size:.76rem;} .bt-rank-symbol{font-size:.88rem;}}
+/* Provisional league ranks use a distinct teal qualification treatment. */
+.bt-league-status {font-size:.76rem;color:#A9B9C9;font-weight:600;margin-left:10px;}
+.bt-table tr.bt-league-zone td {background:#19352f;}
+.bt-table tr.bt-league-zone td:first-child {box-shadow:inset 3px 0 #4BC9A2;}
+.bt-table tr.bt-league-cutoff td {background:#34312a;}
+.bt-table tr.bt-league-cutoff td:first-child {box-shadow:inset 3px 0 #D7C58B;}
+.bt-table .bt-league-rank {display:inline-flex;align-items:center;justify-content:center;white-space:nowrap;min-width:42px;padding:5px 8px;font-size:.82rem;}
+.bt-table .bt-league-zone .bt-league-rank {background:#225d4c;color:#B6F0D8;}
+.bt-table .bt-league-cutoff .bt-league-rank {background:#4b4533;color:#F1E0AD;}
+.bt-league-legend {padding:10px 15px;color:#A9B9C9;font-size:.80rem;display:flex;flex-wrap:wrap;gap:8px 16px;}
+.bt-legend-key {display:inline-block;width:9px;height:9px;border-radius:3px;margin-right:5px;}
+.bt-legend-zone {background:#4BC9A2;}
+.bt-legend-cutoff {background:#D7C58B;}
+.bt-cutoff-label {display:block;font-size:.68rem;color:#F1E0AD;font-weight:600;margin-top:3px;}
 </style>"""
 
 def esc(value):
@@ -302,20 +316,43 @@ def place_badge(rank, highlight=True, confirmed=False):
         return f'<span class="bt-rank bt-rank-special">{icon}{ordinals[rank]}</span>'
     return f'<span class="bt-rank">{esc(rank) if rank is not None else "—"}</span>'
 
-def ranking_table(rows):
+def ordinal(rank):
+    if 11 <= rank % 100 <= 13: return f"{rank}th"
+    return f"{rank}{ {1:'st',2:'nd',3:'rd'}.get(rank % 10,'th')}"
+
+def ranking_table(rows, complete=False):
+    """League ranks and tentative qualification zone, without podium colours."""
     body=[]
-    # All unplayed teams start tied; avoid giving a false podium look before results.
     has_results=any(r["played"]>0 for r in rows)
     show_diff=any(r.get("score_diff") is not None for r in rows)
     diff_header='<th scope="col">Diff</th>' if show_diff else ""
+    counts={}
+    for r in rows:
+        counts[r["rank"]]=counts.get(r["rank"],0)+1
+    cutoff_exists=False
     for r in rows:
         rank=r["rank"]
-        highlight=has_results and r["played"]>0
+        tied=counts[rank]>1
+        label=("T-" if tied else "")+ordinal(rank)
+        # A tie spanning place 4 is not a confirmed qualification.
+        cutoff=has_results and rank<=4<rank+counts[rank]-1
+        zone=has_results and rank+counts[rank]-1<=4
+        cutoff_exists=cutoff_exists or cutoff
+        cls=' class="bt-league-cutoff"' if cutoff else ' class="bt-league-zone"' if zone else ''
+        boundary='<span class="bt-cutoff-label">Cutoff tie</span>' if cutoff else ''
         diff=r.get("score_diff")
         diff_label="—" if diff is None else f"{diff:+d}"
         diff_cell=f"<td>{diff_label}</td>" if show_diff else ""
-        body.append(f'<tr{place_style(rank,highlight)}><td>{place_badge(rank,highlight)}</td><td>{esc(r["name"])}</td><td>{r["played"]}</td><td class="bt-win">{r["won"]}</td><td class="bt-loss">{r["lost"]}</td><td class="bt-win">{r.get("points",r["won"])}</td>{diff_cell}</tr>')
-    return f'<div class="bt-card bt-standing bt-a"><div class="bt-table-head">League standings</div><div class="bt-table-wrap"><table class="bt-table" aria-label="League standings rankings"><thead><tr><th scope="col">Rank</th><th scope="col">Team</th><th scope="col">P</th><th scope="col">W</th><th scope="col">L</th><th scope="col">Pts</th>{diff_header}</tr></thead><tbody>{"".join(body)}</tbody></table></div></div>'
+        percent=r.get("win_rate",r["won"]/r["played"]*100 if r["played"] else None)
+        win_label="—" if percent is None else f"{percent:.1f}".rstrip("0").rstrip(".")+"%"
+        body.append(f'<tr{cls}><td><span class="bt-rank bt-league-rank">{esc(label)}</span></td><td>{esc(r["name"])}{boundary}</td><td>{r["played"]}</td><td class="bt-win">{r["won"]}</td><td class="bt-loss">{r["lost"]}</td><td class="bt-win">{r.get("points",r["won"])}</td><td>{esc(win_label)}</td>{diff_cell}</tr>')
+    status="League complete" if complete else "Provisional"
+    legend='<div class="bt-league-legend"><span>T = tied position</span>'
+    if has_results:
+        legend+='<span><i class="bt-legend-key bt-legend-zone"></i>Current top-four zone</span>'
+        if cutoff_exists: legend+='<span><i class="bt-legend-key bt-legend-cutoff"></i>Cutoff tie — qualification unresolved</span>'
+    legend+='</div>'
+    return f'<div class="bt-card bt-standing bt-a"><div class="bt-table-head">League standings <span class="bt-league-status">{status}</span></div><div class="bt-table-wrap"><table class="bt-table" aria-label="League standings rankings"><thead><tr><th scope="col">Rank</th><th scope="col">Team</th><th scope="col">P</th><th scope="col">W</th><th scope="col">L</th><th scope="col">Pts</th><th scope="col">Win %</th>{diff_header}</tr></thead><tbody>{"".join(body)}</tbody></table></div>{legend}</div>'
 
 def overall_table(rows):
     """Show positions only when confirmed; include completed games in all stages."""

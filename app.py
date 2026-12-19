@@ -129,11 +129,11 @@ def rankings_view(s):
         st.markdown(ui.overall_table(rules.overall_standings(s)),unsafe_allow_html=True)
         st.caption("Confirmed placements appear first. Remaining teams are sorted by points; a dash means no confirmed knockout place.")
         with st.expander("League-stage standings"):
-            st.markdown(ui.ranking_table(rules.standings(s)),unsafe_allow_html=True)
+            st.markdown(ui.ranking_table(rules.standings(s),complete=rules.league_complete(s)),unsafe_allow_html=True)
     else:
-        st.caption("One win = one point. Equal points use head-to-head for two tied teams when available, then score difference when comparable complete scores exist. Unresolved ties share a rank.")
-        st.markdown(ui.ranking_table(rules.standings(s)),unsafe_allow_html=True)
-    legend="P = played · W = won · L = lost · Pts = points."
+        st.caption("One win = one point. Equal points use win percentage, then head-to-head for two tied teams when available, then comparable complete score difference. Unresolved ties share a rank. Qualification is confirmed only after the league ends and the administrator approves the seeds.")
+        st.markdown(ui.ranking_table(rules.standings(s),complete=rules.league_complete(s)),unsafe_allow_html=True)
+    legend="P = played · W = won · L = lost · Pts = points · Win % = wins / matches played (— before the first match)."
     if any(r.get("score_diff") is not None for r in rules.standings(s)):
         legend+=" Diff = rally-point difference (— if scores are incomplete)."
     st.caption(legend)

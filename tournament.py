@@ -1,5 +1,6 @@
 """Tournament rules independent of the web interface."""
 from itertools import combinations
+from fractions import Fraction
 from uuid import uuid4
 import re
 import random
@@ -174,19 +175,30 @@ def correct(state, mid, winner, score_a=_UNSET, score_b=_UNSET):
     advance_playoffs(state)
 
 def standings(state, group=None):
+    """Points first, then exact win rate, then eligible tie-breaks.
+
+    A team without matches has no displayed rate; for sorting only, it shares
+    the zero-win rate so it is not artificially rewarded or penalised.
+    """
     rows = []
     for t in state["teams"]:
         if group is not None and t.get("group","A") != group: continue
         games = [m for m in state["matches"] if m["stage"] == "Group" and m["status"] == "Completed" and t["id"] in (m["a"],m["b"])]
+        played=len(games)
         wins = sum(m["winner"] == t["id"] for m in games)
         scored=bool(games) and all(m.get("score_a") is not None and m.get("score_b") is not None for m in games)
         diff=sum((m["score_a"]-m["score_b"])*(1 if m["a"]==t["id"] else -1) for m in games) if scored else None
-        rows.append({"id":t["id"],"name":t["name"],"played":len(games),"won":wins,"points":wins,"lost":len(games)-wins,"score_diff":diff})
-    rows.sort(key=lambda r: (-r["won"],team_sort_key(r["name"])))
-    # Resolve a two-team tie by head-to-head first; otherwise compare complete scores.
-    resolved = []
-    for w in sorted({r["won"] for r in rows},reverse=True):
-        block=[r for r in rows if r["won"]==w]
+        rows.append({"id":t["id"],"name":t["name"],"played":played,"won":wins,"points":wins,
+                     "lost":played-wins,"score_diff":diff,"win_rate":wins/played*100 if played else None})
+
+    # Compare exact fractions, not rounded display percentages.
+    def key(r):
+        return (r["points"],Fraction(r["won"],r["played"] or 1))
+
+    rows.sort(key=lambda r:team_sort_key(r["name"]))
+    resolved=[]
+    for score in sorted({key(r) for r in rows},reverse=True):
+        block=[r for r in rows if key(r)==score]
         if len(block)==2:
             ids={r["id"] for r in block}
             head=next((m for m in state["matches"] if m["stage"]=="Group" and m["status"]=="Completed" and {m["a"],m["b"]}==ids),None)
