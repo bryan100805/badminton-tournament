@@ -72,6 +72,37 @@ def court_view(s):
     if not s["teams"]:
         st.info("The tournament is not yet set up.")
 
+def assignment_options(s):
+    """Court availability and eligible fixtures, shared by admin and participants."""
+    running=[m for m in s["matches"] if m["status"]=="In play"]
+    busy={t for m in running for t in (m["a"],m["b"])}
+    occupied={m["court"] for m in running}
+    free=[i for i in range(1,s["courts"]+1) if i not in occupied]
+    available=[m for m in s["matches"] if m["status"]=="Pending" and not ({m["a"],m["b"]}&busy)]
+    return running,free,available
+
+def participant_courts(s):
+    court_view(s)
+    running,free,available=assignment_options(s)
+    if free and available:
+        return
+    if not free:
+        title="All courts are in play"
+        detail="The next matchups will appear here when a court becomes available."
+    elif any(m["status"]=="Pending" for m in s["matches"]):
+        title="Waiting for teams to finish"
+        detail="The next matchups will appear when the competing teams are available."
+    elif not s["matches"]:
+        title="Waiting for the tournament to begin"
+        detail="Court assignments will appear here once the matches are ready."
+    elif running:
+        title="Matches in progress"
+        detail="Follow the live courts above while the current matches finish."
+    else:
+        title="No upcoming matches"
+        detail="Check the Rankings and Knockout pages for the latest results."
+    st.markdown(ui.waiting_rally(title,detail),unsafe_allow_html=True)
+
 def rankings_view(s):
     st.subheader("Team rankings")
     if not s["teams"]:
@@ -115,16 +146,10 @@ def fixtures_view(s):
 
 def bracket_view(s):
     st.subheader("Knockout & prize winners")
-    playoffs=[m for m in s["matches"] if m["stage"]!="Group"]
-    if not playoffs:
-        st.info("Playoff pairings will appear after the league stage when the administrator confirms the qualifiers.")
+    st.markdown(ui.knockout_bracket(s),unsafe_allow_html=True)
+    if not any(m["stage"]!="Group" for m in s["matches"]):
+        st.info("The qualified teams will appear once the administrator confirms the top four.")
         return
-    for title,stage in (("Semi-finals","Semi-final"),("Final","Final"),("Third-place playoff","Third place")):
-        st.markdown(f"### {title}")
-        selected=[m for m in playoffs if m["stage"]==stage]
-        if not selected: st.caption("Awaiting semi-final results")
-        if selected:
-            st.markdown(ui.match_cards(s,selected),unsafe_allow_html=True)
     overall=rules.overall_standings(s)
     prizes=[(r["rank"],r["name"]) for r in overall if r["rank"] in (1,2,3)]
     if prizes:
@@ -135,7 +160,7 @@ def bracket_view(s):
 def public():
     s=data(cached=True)
     page=st.radio("Tournament",["Courts","Fixtures","Rankings","Teams","Knockout"],horizontal=True,label_visibility="collapsed",key="public_page")
-    {"Courts":court_view,"Fixtures":fixtures_view,"Rankings":rankings_view,"Teams":teams_view,"Knockout":bracket_view}[page](s)
+    {"Courts":participant_courts,"Fixtures":fixtures_view,"Rankings":rankings_view,"Teams":teams_view,"Knockout":bracket_view}[page](s)
     st.caption("Automatically refreshes every 10 seconds while this page is open.")
 
 def import_excel_teams(s):
@@ -239,10 +264,7 @@ def admin_courts(s):
     count=st.number_input("Active courts",1,4,value=s["courts"],step=1,key=f"count_{s['version']}")
     if st.button("Apply court count"):
         change(s,lambda x:rules.set_courts(x,int(count)),"Court availability updated.")
-    running=[m for m in s["matches"] if m["status"]=="In play"]
-    busy={t for m in running for t in (m["a"],m["b"])}
-    free=[i for i in range(1,s["courts"]+1) if i not in {m["court"] for m in running}]
-    available=[m for m in s["matches"] if m["status"]=="Pending" and not ({m["a"],m["b"]}&busy)]
+    running,free,available=assignment_options(s)
     st.markdown("### Assign a match")
     if free and available:
         with st.form(f"assign_{s['version']}"):
@@ -251,7 +273,16 @@ def admin_courts(s):
             if st.form_submit_button("Assign match",type="primary"):
                 change(s,lambda x:rules.assign(x,mid,court),"Match assigned.")
     else:
-        st.info("No available court or eligible pending matchup. Generate fixtures or finish a current match.")
+        if not free:
+            title="All courts are occupied"
+            detail="Record a match winner or release a court to assign the next matchup."
+        elif not any(m["status"]=="Pending" for m in s["matches"]):
+            title="No pending matchups"
+            detail="Generate fixtures, or advance to the knockout stage when the league is complete."
+        else:
+            title="Waiting for eligible teams"
+            detail="Pending matchups involve teams currently in play. Finish a current match to continue."
+        st.info(f"{title}. {detail}")
     st.markdown("### Record match winner")
     if not running: st.caption("No matches currently in play.")
     for m in sorted(running,key=lambda x:x["court"]):

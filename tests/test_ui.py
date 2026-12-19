@@ -63,6 +63,62 @@ class UiTests(unittest.TestCase):
         self.assertNotIn("Group B",html)
         self.assertLess(html.index(">Team 10</td>"),html.index(">Team 2</td>"))
 
+    def test_waiting_rally(self):
+        html=ui.waiting_rally("Waiting <now>","Finish & release")
+        self.assertEqual(html.count('class="bt-rally-player '),2)
+        self.assertIn('bt-rally-right',html)
+        self.assertIn('bt-rally-shuttle',html)
+        self.assertIn('Waiting &lt;now&gt;',html)
+        self.assertIn('Finish &amp; release',html)
+        self.assertIn('aria-hidden="true"',html)
+        self.assertIn('@keyframes bt-rally-flight',ui.CSS)
+        self.assertIn('prefers-reduced-motion:reduce',ui.CSS)
+
+    def test_knockout_bracket_live_progression(self):
+        from copy import deepcopy
+        s=self.s
+        html=ui.knockout_bracket(s)
+        self.assertIn("Awaiting qualification",html)
+        self.assertIn("Winner of SF1",html)
+        self.assertIn("Loser of SF2",html)
+        rules.generate_fixtures(s)
+        for m in list(s["matches"]):
+            rules.assign(s,m["id"],1)
+            rules.declare(s,m["id"],m["a"])
+        seeds=[t["id"] for t in s["teams"]]
+        rules.create_playoffs(s,seeds)
+        semis=[m for m in s["matches"] if m["stage"]=="Semi-final"]
+        s1,s2=semis
+        html=ui.knockout_bracket(s)
+        self.assertNotIn("Awaiting qualification",html)
+        for t in s["teams"]:
+            self.assertIn(t["name"],html)
+        rules.assign(s,s1["id"],2)
+        self.assertIn("Court 2",ui.knockout_bracket(s))
+        rules.declare(s,s1["id"],s1["a"])
+        html=ui.knockout_bracket(s)
+        final_section=html.split('bt-bracket-match bt-bracket-final',1)[1].split('bt-bracket-match bt-bracket-third',1)[0]
+        self.assertIn(rules.team(s,s1["a"])["name"],final_section)
+        self.assertIn("Winner of SF2",final_section)
+        self.assertIn("✓ Won",html)
+        rules.assign(s,s2["id"],1)
+        rules.declare(s,s2["id"],s2["a"])
+        final=next(m for m in s["matches"] if m["stage"]=="Final")
+        third=next(m for m in s["matches"] if m["stage"]=="Third place")
+        rules.assign(s,final["id"],1)
+        rules.declare(s,final["id"],final["a"])
+        rules.assign(s,third["id"],2)
+        rules.declare(s,third["id"],third["b"])
+        before=deepcopy(s)
+        html=ui.knockout_bracket(s)
+        self.assertEqual(html.count("✓ Won"),4)
+        self.assertNotIn("Awaiting results",html)
+        self.assertEqual(s,before)
+        rules.correct(s,final["id"],final["b"])
+        changed=ui.knockout_bracket(s)
+        self.assertNotEqual(html,changed)
+        self.assertEqual(rules.overall_standings(s)[0]["id"],final["b"])
+
     def test_escape(self):
         self.s["teams"][0]["members"][0]="<script> & name"
         self.assertNotIn("<script>",ui.teams(self.s))
