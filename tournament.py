@@ -2,6 +2,7 @@
 from itertools import combinations
 from uuid import uuid4
 import re
+import random
 
 def team_sort_key(name):
     """Natural ordering: Team 2 precedes Team 10."""
@@ -57,13 +58,54 @@ def missing_league_pairs(state):
     existing={frozenset((m["a"],m["b"])) for m in state["matches"] if m["stage"]=="Group"}
     return [(a,b) for a,b in combinations(ids,2) if frozenset((a,b)) not in existing]
 
-def generate_fixtures(state):
+def possible_match_counts(n):
+    return [k for k in range(1,n) if n*k % 2 == 0]
+
+def default_match_count(n):
+    return max((k for k in possible_match_counts(n) if k <= 6), default=0)
+
+def league_target(state):
+    return state.get("league_matches_per_team", max(0,len(state["teams"])-1))
+
+def generate_fixtures(state, matches_per_team=None):
     require(not state["matches"], "Fixtures already exist.")
-    require(len(state["teams"])>=2, "Register at least two teams.")
-    state["matches"].extend(make_match(a,b,label="League match") for a,b in missing_league_pairs(state))
+    ids=[t["id"] for t in state["teams"]]
+    n=len(ids)
+    require(n>=2, "Register at least two teams.")
+    k=default_match_count(n) if matches_per_team is None else matches_per_team
+    require(type(k) is int and k in possible_match_counts(n),
+            "Choose a feasible equal number of matches per team.")
+    if k==n-1:
+        pairs=list(combinations(ids,2))
+    else:
+        random.shuffle(ids)
+        pairs=[(ids[i],ids[(i+d)%n]) for d in range(1,k//2+1) for i in range(n)]
+        if k%2:
+            pairs.extend((ids[i],ids[i+n//2]) for i in range(n//2))
+        random.shuffle(pairs)
+    state["matches"]=[make_match(a,b,label="League match") for a,b in pairs]
+    state["league_matches_per_team"]=k
+
+def league_schedule_valid(state):
+    ids={t["id"] for t in state["teams"]}
+    k=league_target(state)
+    if k not in possible_match_counts(len(ids)):
+        return False
+    degrees=dict.fromkeys(ids,0)
+    pairs=set()
+    for m in state["matches"]:
+        if m["stage"]!="Group": continue
+        a,b=m["a"],m["b"]
+        pair=frozenset((a,b))
+        if a not in ids or b not in ids or a==b or pair in pairs: return False
+        pairs.add(pair)
+        degrees[a]+=1
+        degrees[b]+=1
+    return all(d==k for d in degrees.values())
 
 def add_missing_league_fixtures(state):
     """Complete an older split schedule without losing assignments or results."""
+    require("league_matches_per_team" not in state, "Reset to change a configured league schedule.")
     require(not any(m["stage"]!="Group" for m in state["matches"]),
             "Remove unplayed playoffs before extending the schedule.")
     pairs=missing_league_pairs(state)
@@ -89,26 +131,46 @@ def release(state, mid):
     require(m["status"] == "In play", "Match is not in play.")
     m.update(status="Pending", court=None)
 
-def declare(state, mid, winner):
+def validate_scores(m, winner, score_a, score_b):
+    require(winner in (m["a"],m["b"]), "Invalid winner.")
+    if score_a is None and score_b is None: return
+    require(type(score_a) is int and type(score_b) is int and min(score_a,score_b)>=0,
+            "Enter both non-negative whole-number scores or leave both blank.")
+    require(score_a!=score_b and (score_a>score_b)==(winner==m["a"]),
+            "The winning team must have the higher score.")
+
+def store_scores(m, score_a, score_b):
+    for key, value in (("score_a",score_a),("score_b",score_b)):
+        if value is None: m.pop(key,None)
+        else: m[key]=value
+
+def declare(state, mid, winner, score_a=None, score_b=None):
     m = match(state, mid)
     require(m["status"] == "In play", "Match is not in play.")
-    require(winner in (m["a"],m["b"]), "Invalid winner.")
+    validate_scores(m,winner,score_a,score_b)
     m.update(status="Completed", winner=winner, court=None)
+    store_scores(m,score_a,score_b)
     advance_playoffs(state)
 
-def correct(state, mid, winner):
+_UNSET=object()
+
+def correct(state, mid, winner, score_a=_UNSET, score_b=_UNSET):
     m = match(state, mid)
     require(m["status"] == "Completed", "Only completed matches can be corrected.")
-    require(winner in (m["a"],m["b"]), "Invalid winner.")
-    if m["winner"] == winner:
+    if score_a is _UNSET and score_b is _UNSET:
+        score_a,score_b=(m.get("score_a"),m.get("score_b")) if winner==m["winner"] else (None,None)
+    validate_scores(m,winner,score_a,score_b)
+    winner_changed=m["winner"]!=winner
+    if not winner_changed and (score_a,score_b)==(m.get("score_a"),m.get("score_b")):
         return
     if m["stage"] == "Group":
         require(not any(x["stage"] != "Group" for x in state["matches"]), "Remove unplayed playoffs first; league results are locked once playoffs start.")
-    if m["stage"] == "Semi-final":
+    if m["stage"] == "Semi-final" and winner_changed:
         later = [x for x in state["matches"] if x["stage"] in ("Final","Third place")]
         require(all(x["status"] == "Pending" for x in later), "Cannot change a semi-final once a placement match has started.")
         state["matches"] = [x for x in state["matches"] if x["stage"] not in ("Final","Third place")]
     m["winner"] = winner
+    store_scores(m,score_a,score_b)
     advance_playoffs(state)
 
 def standings(state, group=None):
@@ -117,9 +179,11 @@ def standings(state, group=None):
         if group is not None and t.get("group","A") != group: continue
         games = [m for m in state["matches"] if m["stage"] == "Group" and m["status"] == "Completed" and t["id"] in (m["a"],m["b"])]
         wins = sum(m["winner"] == t["id"] for m in games)
-        rows.append({"id":t["id"],"name":t["name"],"played":len(games),"won":wins,"points":wins,"lost":len(games)-wins})
+        scored=bool(games) and all(m.get("score_a") is not None and m.get("score_b") is not None for m in games)
+        diff=sum((m["score_a"]-m["score_b"])*(1 if m["a"]==t["id"] else -1) for m in games) if scored else None
+        rows.append({"id":t["id"],"name":t["name"],"played":len(games),"won":wins,"points":wins,"lost":len(games)-wins,"score_diff":diff})
     rows.sort(key=lambda r: (-r["won"],team_sort_key(r["name"])))
-    # Only a direct completed head-to-head can resolve a two-team tie.
+    # Resolve a two-team tie by head-to-head first; otherwise compare complete scores.
     resolved = []
     for w in sorted({r["won"] for r in rows},reverse=True):
         block=[r for r in rows if r["won"]==w]
@@ -132,6 +196,14 @@ def standings(state, group=None):
                     r["rank"]=len(resolved)+1
                     resolved.append(r)
                 continue
+        if all(r["score_diff"] is not None for r in block) and len({r["played"] for r in block})==1:
+            block.sort(key=lambda r:-r["score_diff"])
+            for diff in sorted({r["score_diff"] for r in block},reverse=True):
+                tied=[r for r in block if r["score_diff"]==diff]
+                rank=len(resolved)+1
+                for r in tied: r["rank"]=rank
+                resolved.extend(tied)
+            continue
         rank=len(resolved)+1
         for r in block:
             r["rank"]=rank
@@ -181,7 +253,7 @@ def overall_standings(state):
 
 def league_complete(state):
     games=[m for m in state["matches"] if m["stage"]=="Group"]
-    return bool(games) and not missing_league_pairs(state) and all(m["status"]=="Completed" for m in games)
+    return bool(games) and league_schedule_valid(state) and all(m["status"]=="Completed" for m in games)
 
 def groups_complete(state):
     """Legacy API name retained for compatibility."""
@@ -213,3 +285,4 @@ def remove_playoffs(state):
 
 def reset_matches(state):
     state["matches"]=[]
+    state.pop("league_matches_per_team",None)

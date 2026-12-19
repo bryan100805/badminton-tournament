@@ -110,7 +110,7 @@ class RosterTests(unittest.TestCase):
         s=rules.new_state()
         register_roster(s,teams)
         rules.generate_fixtures(s)
-        self.assertEqual(len(s["matches"]),78)
+        self.assertEqual(len(s["matches"]),39)
         self.assertEqual(len(s["teams"]),13)
 
 if __name__=="__main__":

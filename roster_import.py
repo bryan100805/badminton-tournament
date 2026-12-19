@@ -70,4 +70,4 @@ def register_roster(state, teams, *, replace=False, clear_matches=False):
     # Commit only after every new team validates. Keep court settings and state version.
     state["teams"] = staged["teams"]
     if replace:
-        state["matches"] = []
+        rules.reset_matches(state)

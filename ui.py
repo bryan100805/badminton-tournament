@@ -306,11 +306,16 @@ def ranking_table(rows):
     body=[]
     # All unplayed teams start tied; avoid giving a false podium look before results.
     has_results=any(r["played"]>0 for r in rows)
+    show_diff=any(r.get("score_diff") is not None for r in rows)
+    diff_header='<th scope="col">Diff</th>' if show_diff else ""
     for r in rows:
         rank=r["rank"]
         highlight=has_results and r["played"]>0
-        body.append(f'<tr{place_style(rank,highlight)}><td>{place_badge(rank,highlight)}</td><td>{esc(r["name"])}</td><td>{r["played"]}</td><td class="bt-win">{r["won"]}</td><td class="bt-loss">{r["lost"]}</td><td class="bt-win">{r.get("points",r["won"])}</td></tr>')
-    return f'<div class="bt-card bt-standing bt-a"><div class="bt-table-head">League standings</div><div class="bt-table-wrap"><table class="bt-table" aria-label="League standings rankings"><thead><tr><th scope="col">Rank</th><th scope="col">Team</th><th scope="col">P</th><th scope="col">W</th><th scope="col">L</th><th scope="col">Pts</th></tr></thead><tbody>{"".join(body)}</tbody></table></div></div>'
+        diff=r.get("score_diff")
+        diff_label="—" if diff is None else f"{diff:+d}"
+        diff_cell=f"<td>{diff_label}</td>" if show_diff else ""
+        body.append(f'<tr{place_style(rank,highlight)}><td>{place_badge(rank,highlight)}</td><td>{esc(r["name"])}</td><td>{r["played"]}</td><td class="bt-win">{r["won"]}</td><td class="bt-loss">{r["lost"]}</td><td class="bt-win">{r.get("points",r["won"])}</td>{diff_cell}</tr>')
+    return f'<div class="bt-card bt-standing bt-a"><div class="bt-table-head">League standings</div><div class="bt-table-wrap"><table class="bt-table" aria-label="League standings rankings"><thead><tr><th scope="col">Rank</th><th scope="col">Team</th><th scope="col">P</th><th scope="col">W</th><th scope="col">L</th><th scope="col">Pts</th>{diff_header}</tr></thead><tbody>{"".join(body)}</tbody></table></div></div>'
 
 def overall_table(rows):
     """Show positions only when confirmed; include completed games in all stages."""
@@ -336,6 +341,8 @@ def match_cards(s,matches):
         extra=versus(s,m)
         if m["court"]:
             extra+=f'<div class="bt-meta">Court {esc(m["court"])}</div>'
+        if m.get("score_a") is not None and m.get("score_b") is not None:
+            extra+=f'<div class="bt-meta">Score: {esc(m["score_a"])} – {esc(m["score_b"])}</div>'
         if m["winner"]:
             extra+=f'<div class="bt-result">Winner: {team_name(s,m["winner"])}</div>'
         cards.append(card(match_label(m),m["status"],styles.get(m["status"],"bt-closed"),extra))
@@ -379,8 +386,10 @@ def knockout_bracket(s):
                 (semifinal_outcome(semi1,True),semifinal_outcome(semi2,True)),("Winner of SF1","Winner of SF2"))
     p=match_box("Third-place playoff","Semi-final losers · 3rd & 4th","bt-bracket-third",third,
                 (semifinal_outcome(semi1,False),semifinal_outcome(semi2,False)),("Loser of SF1","Loser of SF2"))
+    target=s.get("league_matches_per_team")
+    count_label=f" · {target} each" if target is not None else ""
     root=(f'<div class="bt-bracket-root"><div class="bt-bracket-root-title">Single league</div>'
-          f'<div class="bt-bracket-root-info">{len(s["teams"])} teams · Top 4 qualify</div></div>')
+          f'<div class="bt-bracket-root-info">{len(s["teams"])} teams{count_label} · Top 4 qualify</div></div>')
     split='<div class="bt-bracket-split" aria-hidden="true"></div>'
     join='<div class="bt-bracket-join" aria-hidden="true"></div>'
     return ('<div class="bt-bracket" aria-label="Knockout bracket">'+root+split

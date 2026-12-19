@@ -6,6 +6,7 @@ import json
 import streamlit as st
 import tournament as rules
 import ui
+import guide
 from storage import Store, ConflictError
 from roster_import import read_roster, register_roster
 
@@ -79,6 +80,8 @@ def assignment_options(s):
     occupied={m["court"] for m in running}
     free=[i for i in range(1,s["courts"]+1) if i not in occupied]
     available=[m for m in s["matches"] if m["status"]=="Pending" and not ({m["a"],m["b"]}&busy)]
+    played={r["id"]:r["played"] for r in rules.standings(s)}
+    available.sort(key=lambda m:(max(played[m["a"]],played[m["b"]]),played[m["a"]]+played[m["b"]]))
     return running,free,available
 
 def participant_courts(s):
@@ -103,15 +106,24 @@ def participant_courts(s):
         detail="Check the Rankings and Knockout pages for the latest results."
     st.markdown(ui.waiting_rally(title,detail),unsafe_allow_html=True)
 
+def league_progress(s):
+    games=[m for m in s["matches"] if m["stage"]=="Group"]
+    if games:
+        done=sum(m["status"]=="Completed" for m in games)
+        target=rules.league_target(s)
+        total=len(s["teams"])*target//2
+        st.progress(min(1.0,done/max(1,total)),text=f"League progress: {done} / {total} matches · {target} per team")
+
 def rankings_view(s):
     st.subheader("Team rankings")
     if not s["teams"]:
         st.info("No teams registered yet.")
         return
     playoffs=any(m["stage"]!="Group" for m in s["matches"])
-    if s["matches"] and rules.missing_league_pairs(s):
-        st.warning("The existing schedule does not contain every league matchup. Existing results are retained."
-                   + (" Knockout placements continue to follow the existing bracket." if playoffs else " The administrator can add the missing fixtures."))
+    league_progress(s)
+    if s["matches"] and not rules.league_schedule_valid(s):
+        st.warning("The league schedule is incomplete or invalid. Existing results are retained."
+                   + (" Knockout placements continue to follow the existing bracket." if playoffs else " The administrator can review the schedule in Fixtures."))
     if playoffs:
         st.caption("Knockout results determine final placements. Points and match statistics include all completed matches.")
         st.markdown(ui.overall_table(rules.overall_standings(s)),unsafe_allow_html=True)
@@ -119,9 +131,12 @@ def rankings_view(s):
         with st.expander("League-stage standings"):
             st.markdown(ui.ranking_table(rules.standings(s)),unsafe_allow_html=True)
     else:
-        st.caption("One win = one point. Equal points use direct head-to-head for two tied teams when available; unresolved ties share a rank.")
+        st.caption("One win = one point. Equal points use head-to-head for two tied teams when available, then score difference when comparable complete scores exist. Unresolved ties share a rank.")
         st.markdown(ui.ranking_table(rules.standings(s)),unsafe_allow_html=True)
-    st.caption("P = played · W = won · L = lost · Pts = points.")
+    legend="P = played · W = won · L = lost · Pts = points."
+    if any(r.get("score_diff") is not None for r in rules.standings(s)):
+        legend+=" Diff = rally-point difference (— if scores are incomplete)."
+    st.caption(legend)
 
 
 def teams_view(s):
@@ -134,6 +149,9 @@ def teams_view(s):
 
 def fixtures_view(s):
     st.subheader("Matchups")
+    league_progress(s)
+    with st.expander("Tournament rules"):
+        st.markdown(guide.RULES_SUMMARY)
     options={t["id"]:t["name"] for t in sorted(s["teams"],key=lambda t:rules.team_sort_key(t["name"]))}
     selected=st.selectbox("Filter by team",["All"]+list(options),format_func=lambda v:"All teams" if v=="All" else options[v],key="public_filter")
     rows=[m for m in s["matches"] if selected=="All" or selected in (m["a"],m["b"])]
@@ -156,11 +174,14 @@ def bracket_view(s):
         st.markdown("### Final podium" if len(prizes)==3 else "### Confirmed prize winners")
         st.markdown(ui.podium(prizes),unsafe_allow_html=True)
 
+def guide_view(s):
+    guide.show(st, s)
+
 @st.fragment(run_every="10s")
 def public():
     s=data(cached=True)
-    page=st.radio("Tournament",["Courts","Fixtures","Rankings","Teams","Knockout"],horizontal=True,label_visibility="collapsed",key="public_page")
-    {"Courts":participant_courts,"Fixtures":fixtures_view,"Rankings":rankings_view,"Teams":teams_view,"Knockout":bracket_view}[page](s)
+    page=st.radio("Tournament",["Courts","Fixtures","Rankings","Teams","Knockout","How to Play"],horizontal=True,label_visibility="collapsed",key="public_page")
+    {"Courts":participant_courts,"Fixtures":fixtures_view,"Rankings":rankings_view,"Teams":teams_view,"Knockout":bracket_view,"How to Play":guide_view}[page](s)
     st.caption("Automatically refreshes every 10 seconds while this page is open.")
 
 def import_excel_teams(s):
@@ -259,6 +280,13 @@ def admin_teams(s):
             if st.button("Remove team"): change(s,lambda x:rules.delete_team(x,tid),"Team removed.")
     teams_view(s)
 
+def score_inputs(s,m,prefix):
+    st.caption("Optional: enter both final rally scores or leave both blank.")
+    a,b=st.columns(2)
+    score_a=a.number_input(f"{name(s,m['a'])} score",min_value=0,max_value=999,step=1,value=m.get("score_a"),key=f"{prefix}_a_{m['id']}_{s['version']}")
+    score_b=b.number_input(f"{name(s,m['b'])} score",min_value=0,max_value=999,step=1,value=m.get("score_b"),key=f"{prefix}_b_{m['id']}_{s['version']}")
+    return score_a,score_b
+
 def admin_courts(s):
     st.subheader("Court control")
     count=st.number_input("Active courts",1,4,value=s["courts"],step=1,key=f"count_{s['version']}")
@@ -291,9 +319,11 @@ def admin_courts(s):
             st.write(matchup(s,m))
             with st.form("winner_"+m["id"]):
                 win=st.radio("Winning team",[None,m["a"],m["b"]],format_func=lambda t:"Select winner" if t is None else name(s,t))
+                with st.expander("Record scores (optional)",expanded=False):
+                    score_a,score_b=score_inputs(s,m,"winner")
                 if st.form_submit_button("Confirm winner & release court",type="primary"):
                     if win is None: st.warning("Select a winner first.")
-                    else: change(s,lambda x:rules.declare(x,m["id"],win),"Result saved; court released.")
+                    else: change(s,lambda x:rules.declare(x,m["id"],win,score_a,score_b),"Result saved; court released.")
             if st.button("Return match to pending",key="release_"+m["id"]):
                 change(s,lambda x:rules.release(x,m["id"]),"Court released; matchup returned to pending.")
     court_view(s)
@@ -301,22 +331,30 @@ def admin_courts(s):
 def admin_fixtures(s):
     st.subheader("Fixture management")
     if not s["matches"]:
-        st.write("Generate every team-versus-team matchup in one league (round robin).")
         n=len(s["teams"])
-        st.caption(f"{n*(n-1)//2} league matches for {n} teams.")
-        if st.button("Generate fixtures",type="primary"):
-            change(s,rules.generate_fixtures,"Fixtures generated.")
+        options=rules.possible_match_counts(n)
+        if options:
+            k=st.selectbox("League matches per team",options,index=options.index(rules.default_match_count(n)))
+            st.caption(f"{n} teams · {k} matches each · {n*k//2} league matches. Opponents are randomly balanced without repeat matchups.")
+            if st.button("Generate fixtures",type="primary"):
+                change(s,lambda x:rules.generate_fixtures(x,k),"Fixtures generated.")
+        else:
+            st.info("Register at least two teams first.")
     else:
-        st.write(f"{sum(m['status']=='Completed' for m in s['matches'])} / {len(s['matches'])} matches completed")
-    if s["matches"]:
-        missing=rules.missing_league_pairs(s)
-        if missing:
-            if any(m["stage"]!="Group" for m in s["matches"]):
-                st.warning("This older schedule has missing league matchups. Existing knockout fixtures are preserved. Remove unplayed playoffs first if you need to convert the schedule.")
+        st.caption("The match count is fixed after generation. To change it, use Reset (clears all results but keeps teams).")
+        if not rules.league_schedule_valid(s):
+            if "league_matches_per_team" in s:
+                st.warning("The configured schedule is invalid. Review before resetting; existing results are preserved.")
+            elif any(m["stage"]!="Group" for m in s["matches"]):
+                st.warning("This older schedule has missing league matchups. Existing knockout fixtures are preserved.")
             else:
-                st.warning(f"{len(missing)} league matchups are missing from the existing schedule. Add them without changing saved results.")
-                if st.button(f"Add {len(missing)} missing fixtures",type="primary"):
-                    change(s,rules.add_missing_league_fixtures,"Missing league fixtures added.")
+                missing=rules.missing_league_pairs(s)
+                if missing:
+                    st.warning(f"{len(missing)} legacy league matchups are missing. Add them without changing saved results.")
+                    if st.button(f"Add {len(missing)} missing fixtures",type="primary"):
+                        change(s,rules.add_missing_league_fixtures,"Missing league fixtures added.")
+                else:
+                    st.warning("Legacy schedule is invalid; review your data.")
     fixtures_view(s)
 
 def admin_results(s):
@@ -326,8 +364,14 @@ def admin_results(s):
         mid=st.selectbox("Completed match",[m["id"] for m in finished],format_func=lambda i:matchup(s,rules.match(s,i)))
         m=rules.match(s,mid)
         winner=st.radio("Correct winner",[m["a"],m["b"]],index=0 if m["winner"]==m["a"] else 1,format_func=lambda t:name(s,t),key="correct_"+mid)
-        if st.button("Save correction"):
-            change(s,lambda x:rules.correct(x,mid,winner),"Result corrected.")
+        if st.button("Save winner",type="primary"):
+            change(s,lambda x:rules.correct(x,mid,winner),"Winner corrected.")
+        with st.expander("Add or edit scores (optional)",expanded=False):
+            with st.form(f"edit_scores_{mid}_{s['version']}"):
+                st.caption(f"Recorded winner: {name(s,m['winner'])}. Save any winner correction first.")
+                score_a,score_b=score_inputs(s,m,"correct")
+                if st.form_submit_button("Save scores"):
+                    change(s,lambda x:rules.correct(x,mid,m["winner"],score_a,score_b),"Scores updated.")
     else: st.info("No completed matches.")
     rankings_view(s)
 
@@ -340,7 +384,7 @@ def admin_playoffs(s):
             if st.button("Remove unplayed playoffs"): change(s,rules.remove_playoffs,"Playoffs removed.")
         return
     if not rules.league_complete(s):
-        st.info("Finish all league matches before creating semi-finals. Add any missing fixtures under Fixtures.")
+        st.info("Finish all scheduled league matches before creating semi-finals. Review any schedule issues under Fixtures.")
         return
     try:
         seeds=rules.recommended_seeds(s)
