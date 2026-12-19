@@ -7,6 +7,7 @@ import streamlit as st
 import tournament as rules
 import ui
 import guide
+import backup
 from storage import Store, ConflictError
 from roster_import import read_roster, register_roster
 
@@ -74,24 +75,32 @@ def court_view(s):
         st.info("The tournament is not yet set up.")
 
 def assignment_options(s):
-    """Court availability and eligible fixtures, shared by admin and participants."""
-    running=[m for m in s["matches"] if m["status"]=="In play"]
-    busy={t for m in running for t in (m["a"],m["b"])}
-    occupied={m["court"] for m in running}
-    free=[i for i in range(1,s["courts"]+1) if i not in occupied]
-    available=[m for m in s["matches"] if m["status"]=="Pending" and not ({m["a"],m["b"]}&busy)]
-    played={r["id"]:r["played"] for r in rules.standings(s)}
-    available.sort(key=lambda m:(max(played[m["a"]],played[m["b"]]),played[m["a"]]+played[m["b"]]))
-    return running,free,available
+    """Use the same eligible fixtures and suggested priority in admin and participant views."""
+    running,free,available=rules.assignment_options(s)
+    queued=rules.upcoming_queue(s)
+    ids={m["id"] for m in queued}
+    return running,free,queued+[m for m in available if m["id"] not in ids]
+
+def upcoming_view(s):
+    st.subheader("Upcoming matches")
+    queue=rules.upcoming_queue(s)
+    if queue:
+        st.caption("Suggested next matchups · Be ready nearby. Courts and order are confirmed by the admin.")
+        st.markdown(ui.upcoming_cards(s,queue),unsafe_allow_html=True)
+    elif any(m["status"]=="Pending" for m in s["matches"]):
+        st.info("No eligible matchups yet. Teams currently in play must finish first.")
+    else:
+        st.caption("No pending fixtures. The queue will update when new matches are available.")
 
 def participant_courts(s):
     court_view(s)
+    upcoming_view(s)
     running,free,available=assignment_options(s)
     if free and available:
         return
     if not free:
         title="All courts are in play"
-        detail="The next matchups will appear here when a court becomes available."
+        detail="Check the upcoming matches above and wait for an assigned court."
     elif any(m["status"]=="Pending" for m in s["matches"]):
         title="Waiting for teams to finish"
         detail="The next matchups will appear when the competing teams are available."
@@ -293,6 +302,7 @@ def admin_courts(s):
     if st.button("Apply court count"):
         change(s,lambda x:rules.set_courts(x,int(count)),"Court availability updated.")
     running,free,available=assignment_options(s)
+    upcoming_view(s)
     st.markdown("### Assign a match")
     if free and available:
         with st.form(f"assign_{s['version']}"):
@@ -405,6 +415,45 @@ def admin_playoffs(s):
                     else: st.warning("Confirm the qualifiers first.")
     rankings_view(s)
 
+def backup_view(s):
+    st.subheader("Export & backup")
+    stats=backup.summary(s)
+    for col,(label,value) in zip(st.columns(3),[("Teams",stats["teams"]),("Completed",stats["completed"]),("Fixtures",stats["matches"])]):
+        col.metric(label,value)
+    st.caption("Download a backup after setup, periodically during the tournament and after the final. Files reflect the saved state at the time this page was loaded.")
+    a,b=st.columns(2)
+    a.download_button("Export results (.xlsx)",data=backup.results_workbook(s),
+                      file_name=f"badminton-results-v{s['version']}.xlsx",mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                      key=f"export_results_{s['version']}")
+    b.download_button("Full backup (.json)",data=backup.backup_bytes(s),file_name=f"badminton-backup-v{s['version']}.json",
+                      mime="application/json",key=f"export_backup_{s['version']}")
+    st.caption("Excel: league standings, all fixtures and results, overall placements and summary. JSON: complete tournament state, including rosters and active court assignments. Keep JSON private; it contains names.")
+    st.divider()
+    st.markdown("### Restore tournament backup")
+    st.warning("Restoring replaces the current teams, fixtures, results and court assignments. Download the current backup first. This does not change your admin password or hosting settings.")
+    uploaded=st.file_uploader("Upload a tournament backup (.json)",type=["json"],key=f"restore_upload_{s['version']}")
+    if uploaded is None:
+        return
+    raw=uploaded.getvalue()
+    try:
+        snapshot=backup.read_backup(raw)
+    except ValueError as e:
+        st.error(str(e))
+        return
+    saved=backup.summary(snapshot)
+    st.success(f"Validated backup: {saved['teams']} teams · {saved['matches']} fixtures · {saved['completed']} completed · {saved['in_play']} in play · {saved['courts']} courts.")
+    if saved["in_play"]:
+        st.info("This backup includes live assignments. Verify the courts before resuming play.")
+    key=f"{s['version']}_{hashlib.sha256(raw).hexdigest()}"
+    with st.form(f"restore_confirm_{key}"):
+        acknowledged=st.checkbox("I downloaded the current backup (or accept replacing the current tournament).")
+        confirm=st.text_input("Type RESTORE to confirm")
+        if st.form_submit_button("Restore backup",type="primary"):
+            if not acknowledged or confirm!="RESTORE":
+                st.warning("Confirm both steps before restoring.")
+            else:
+                change(s,lambda x:backup.restore_into(x,snapshot),"Tournament backup restored.")
+
 def admin():
     password=os.environ.get("TOURNAMENT_ADMIN_PASSWORD") or config("admin_password","")
     if not password or password.startswith("REPLACE_"):
@@ -426,13 +475,13 @@ def admin():
         st.rerun()
     s=data()
     if "notice" in st.session_state: st.success(st.session_state.pop("notice"))
-    page=st.radio("Admin controls",["Courts","Teams","Fixtures","Results","Knockout","Reset"],horizontal=True,key="admin_page")
+    page=st.radio("Admin controls",["Courts","Teams","Fixtures","Results","Knockout","Backup & Export","Reset"],horizontal=True,key="admin_page")
     if page=="Reset":
         st.warning("Reset clears every match and result but keeps team registration.")
         if st.text_input("Type RESET to confirm")=="RESET" and st.button("Reset all matches"):
             change(s,rules.reset_matches,"Matches and results reset.")
     else:
-        {"Courts":admin_courts,"Teams":admin_teams,"Fixtures":admin_fixtures,"Results":admin_results,"Knockout":admin_playoffs}[page](s)
+        {"Courts":admin_courts,"Teams":admin_teams,"Fixtures":admin_fixtures,"Results":admin_results,"Knockout":admin_playoffs,"Backup & Export":backup_view}[page](s)
 
 st.markdown(ui.CSS, unsafe_allow_html=True)
 st.markdown(ui.hero(config("event_name","Depot Badminton Championship"),config("event_subtitle","Tournament dashboard")),unsafe_allow_html=True)

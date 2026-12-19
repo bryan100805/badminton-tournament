@@ -8,10 +8,10 @@ A mobile-friendly tournament dashboard built with Python and Streamlit. Particip
 
 | Participants | Administrators |
 |---|---|
-| Live court diagrams and matchups | Import and edit teams |
+| Live courts, upcoming queue and matchups | Import and edit teams |
 | Team directory and league rankings | Configure 1–4 courts and league match count |
 | League progress and knockout bracket | Generate balanced fixtures and assign courts |
-| Illustrated doubles guide and tournament rules | Record winners, optionally enter scores, and correct results |
+| Illustrated doubles guide and tournament rules | Record winners, correct results, export and restore backups |
 
 ## Tournament format
 
@@ -50,6 +50,7 @@ storage = "sqlite"
 2. Generate fixtures using the preferred number of league matches.
 3. Assign matches to courts and record each winner.
 4. Confirm the top four and complete the knockout matches.
+5. Use **Backup & Export** to download Excel results and private JSON backups throughout the tournament. Restore JSON only if needed; it replaces the current tournament.
 
 ## Deploy or update
 
@@ -59,6 +60,6 @@ To update an existing deployment, commit and push your changed files to GitHub. 
 
 ## Data and privacy
 
-SQLite stores data locally; cloud-local data may be lost on restarts or redeployment. Private Google Sheets storage is also supported when configured in Streamlit Secrets.
+SQLite stores data locally; cloud-local data may be lost on restarts or redeployment. Private Google Sheets storage is also supported when configured in Streamlit Secrets. Download a JSON backup regularly to recover after data loss.
 
 Keep secrets, databases, service-account keys and personnel spreadsheets out of GitHub. Share participant information only as authorised.

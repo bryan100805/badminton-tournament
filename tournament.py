@@ -298,3 +298,41 @@ def remove_playoffs(state):
 def reset_matches(state):
     state["matches"]=[]
     state.pop("league_matches_per_team",None)
+
+def assignment_options(state):
+    """Return running matches, free courts and eligible pending fixtures."""
+    running=[m for m in state["matches"] if m["status"]=="In play"]
+    busy={t for m in running for t in (m["a"],m["b"])}
+    occupied={m["court"] for m in running}
+    free=[i for i in range(1,state["courts"]+1) if i not in occupied]
+    played={r["id"]:r["played"] for r in standings(state)}
+    available=[m for m in state["matches"] if m["status"]=="Pending" and not ({m["a"],m["b"]}&busy)]
+    available.sort(key=lambda m:(max(played[m["a"]],played[m["b"]]),played[m["a"]]+played[m["b"]]))
+    return running,free,available
+
+def upcoming_queue(state):
+    """Suggest a non-overlapping next wave, prioritising fewer completed games.
+
+    Does not reserve courts or change fixtures. A bounded search finds the
+    longest conflict-free wave up to the active court count, favouring earlier
+    eligible fixtures. Recomputed whenever live matches/results change.
+    """
+    _,_,eligible=assignment_options(state)
+    limit=min(state["courts"],len({tid for m in eligible for tid in (m["a"],m["b"])})//2)
+    best=[]
+    budget=20000
+    def search(start,used,selected):
+        nonlocal best,budget
+        if len(selected)>len(best): best=selected[:]
+        budget-=1
+        if budget<=0: return True
+        if len(best)==limit: return True
+        if len(selected)+len(eligible)-start<=len(best): return False
+        for i in range(start,len(eligible)):
+            m=eligible[i]
+            ids={m["a"],m["b"]}
+            if ids & used: continue
+            if search(i+1,used|ids,selected+[m]): return True
+        return False
+    search(0,set(),[])
+    return best

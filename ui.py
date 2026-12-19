@@ -437,3 +437,9 @@ def podium(prizes):
     medals={1:"🥇",2:"🥈",3:"🥉"}
     names={1:"Champion",2:"Runner-up",3:"Third place"}
     return grid([f'<div class="bt-card bt-prize bt-prize-{place}"><span class="bt-medal">{medals[place]}</span><div class="bt-meta">{names[place]}</div><div class="bt-title">{esc(name)}</div></div>' for place,name in prizes],"bt-podium")
+
+def upcoming_cards(s, matches):
+    """Suggested matches, without reserving courts or displaying a time."""
+    return grid([card(f"Next {i}", "Get ready", "bt-ready",
+                      versus(s,m)+f'<div class="bt-meta">{esc(match_label(m))} · Awaiting court</div>')
+                 for i,m in enumerate(matches,1)])
